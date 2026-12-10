@@ -72,6 +72,18 @@ def app_builder_page(persistent_page: Page) -> AppBuilderPage:
     return AppBuilderPage(persistent_page)
 
 
+def pytest_sessionstart(session):
+    """Clear stale step_execution.json at the start of a real test execution run."""
+    if getattr(session.config.option, "collectonly", False):
+        return
+    step_json = Path("reports/step_execution.json")
+    if step_json.exists():
+        try:
+            step_json.unlink()
+        except Exception:
+            pass
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """Capture screenshot on scenario failure and attach directly to Allure report."""

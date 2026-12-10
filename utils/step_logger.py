@@ -68,6 +68,13 @@ class StepLogger:
         safe_print(f"[{now_str}] [FAIL] [STEP {step_num:02d}/{self.total_steps:02d}] FAILED: {error_msg}", flush=True)
         self.steps_record.append((step_num, error_msg, "FAILED"))
 
+    def skipped(self, step_num: int, message: str = "") -> None:
+        """Log a skipped step."""
+        now_str = datetime.now().strftime("%H:%M:%S")
+        msg = f" - {message}" if message else ""
+        safe_print(f"[{now_str}] [SKIP] [STEP {step_num:02d}/{self.total_steps:02d}]{msg}", flush=True)
+        self.steps_record.append((step_num, message or f"Step {step_num} skipped", "SKIPPED"))
+
     def finish_suite(self) -> None:
         """Print completion banner, save step execution json, and write to GitHub Step Summary if in CI."""
         import json

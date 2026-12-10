@@ -234,6 +234,7 @@ def test_02_new_app_creation_and_end_user_flow(
         )
         if is_cloud_2fa:
             logger.step(3, "Google Account Connection", "Skipped on cloud runner due to Google 2FA security checkpoint")
+            logger.skipped(3, "Skipped on CI cloud runner due to Google 2-Step Verification challenge")
             pytest.skip(f"Google 2-Step Verification challenge triggered on CI cloud runner IP: {exc}")
 
         failed_step = len(logger.steps_record) + 1
