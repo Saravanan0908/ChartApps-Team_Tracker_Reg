@@ -217,54 +217,89 @@ class TeamTrackerPage(BasePage):
             pass
 
     def navigate_to_team_tracker(self) -> None:
-        """Navigate to the Team Tracker section.
-        
-        Clicks 'My Apps' tab first to ensure the Team Tracker navigation link
-        is revealed across all responsive desktop viewport sizes.
+        """Navigate to the Team Tracker section across dashboard pagination if needed.
+
+        Dismisses any late-appearing announcement modal, checks the current My Apps
+        page for the Team Tracker link, and paginates via the 'Next' button until found.
         """
-        # If redirected back to login page asynchronously, re-authenticate first
         if "/auth" in self.page.url:
             self.open_dashboard()
-            self.close_modal_if_present()
+        self.close_modal_if_present()
 
-        my_apps = (
-            self.page.get_by_role("link", name="My Apps")
-            .or_(self.page.get_by_text("My Apps"))
-            .first
-        )
+        # Wait for the My Apps section / app cards to finish rendering
         try:
-            my_apps.wait_for(state="visible", timeout=8000)
-            my_apps.click()
-            self.page.wait_for_timeout(1200)
+            self.page.locator("a[href*='chartapps.app'], button:has-text('Create App')").first.wait_for(
+                state="visible", timeout=15000
+            )
         except Exception:
             pass
 
-        try:
-            self.team_tracker_link.first.wait_for(state="visible", timeout=15000)
-        except Exception:
-            # Retry after dismissing any late modal and re-clicking My Apps
-            self.close_modal_if_present()
+        self.close_modal_if_present()
+
+        # Check Page 1 first, then paginate through 'Next' pages if Team Tracker was pushed down
+        max_pages = 10
+        for page_idx in range(1, max_pages + 1):
             try:
-                if my_apps.is_visible():
-                    my_apps.click()
-                    self.page.wait_for_timeout(1500)
+                self.team_tracker_link.first.wait_for(state="visible", timeout=3000 if page_idx == 1 else 2500)
+                print(f"[INFO] Found 'Team Tracker' link on My Apps page {page_idx}.", flush=True)
+                self.team_tracker_link.first.click()
+                self._wait_for_team_tracker_navigation()
+                return
             except Exception:
                 pass
-            if not self.team_tracker_link.first.is_visible():
-                self.page.reload(wait_until="domcontentloaded")
-                self.page.wait_for_timeout(2000)
-                if "/auth" in self.page.url:
-                    self.open_dashboard()
-                self.close_modal_if_present()
-                try:
-                    my_apps.wait_for(state="visible", timeout=8000)
-                    my_apps.click()
-                    self.page.wait_for_timeout(1200)
-                except Exception:
-                    pass
-            self.team_tracker_link.first.wait_for(state="visible", timeout=15000)
 
+            self.close_modal_if_present()
+            next_btn = self.page.locator("button:has-text('Next'), a:has-text('Next')").first
+            try:
+                if next_btn.is_visible() and next_btn.is_enabled():
+                    print(f"[INFO] 'Team Tracker' not on page {page_idx}; advancing to page {page_idx + 1}...", flush=True)
+                    next_btn.scroll_into_view_if_needed()
+                    next_btn.click()
+                    self.page.wait_for_timeout(1500)
+                else:
+                    break
+            except Exception:
+                break
+
+        # Final attempt after reload in case apps list failed to load initially
+        self.page.reload(wait_until="domcontentloaded")
+        self.page.wait_for_timeout(2000)
+        if "/auth" in self.page.url:
+            self.open_dashboard()
+        self.close_modal_if_present()
+
+        for page_idx in range(1, max_pages + 1):
+            try:
+                self.team_tracker_link.first.wait_for(state="visible", timeout=3000)
+                self.team_tracker_link.first.click()
+                self._wait_for_team_tracker_navigation()
+                return
+            except Exception:
+                pass
+            self.close_modal_if_present()
+            next_btn = self.page.locator("button:has-text('Next'), a:has-text('Next')").first
+            if next_btn.is_visible() and next_btn.is_enabled():
+                next_btn.scroll_into_view_if_needed()
+                next_btn.click()
+                self.page.wait_for_timeout(1500)
+            else:
+                break
+
+        self.team_tracker_link.first.wait_for(state="visible", timeout=5000)
         self.team_tracker_link.first.click()
+        self._wait_for_team_tracker_navigation()
+
+    def _wait_for_team_tracker_navigation(self) -> None:
+        """Wait for cross-origin navigation to team-tracker.chartapps.app to finish."""
+        try:
+            self.page.wait_for_url("**/team-tracker.chartapps.app/**", timeout=20000)
+        except Exception:
+            pass
+        try:
+            self.page.wait_for_load_state("domcontentloaded", timeout=15000)
+        except Exception:
+            pass
+        self.page.wait_for_timeout(1500)
 
     def open_tracker_view(self, tracker_id: str = TeamTrackerLocators.DEFAULT_TRACKER_CARD_ID) -> None:
         """Open the specific tracker card view by ID or fallback to the first 'View' button.
@@ -291,8 +326,13 @@ class TeamTrackerPage(BasePage):
             if view_btn.is_visible(timeout=5000):
                 view_btn.click()
 
-        # Crucial: Allow SPA component mounting and flatpickr widget initialization to stabilize
-        self.page.wait_for_timeout(2500)
+        # Crucial: Allow SPA component mounting and flatpickr/dropdown widget initialization to stabilize
+        try:
+            self.date_input.wait_for(state="visible", timeout=15000)
+            self.dropdown_trigger.wait_for(state="visible", timeout=15000)
+        except Exception:
+            pass
+        self.page.wait_for_timeout(1500)
 
     def select_date(self, date_str: Optional[str] = None) -> str:
         """Select a date in the datepicker input using YYYY-MM-DD format.
@@ -353,6 +393,7 @@ class TeamTrackerPage(BasePage):
         Args:
             option_name (str): The visible name of the option to select (e.g., 'FN').
         """
+        self.dropdown_trigger.wait_for(state="visible", timeout=15000)
         self.dropdown_trigger.click()
         self.page.get_by_role(TeamTrackerLocators.OPTION_ROLE, name=option_name).click()
 
