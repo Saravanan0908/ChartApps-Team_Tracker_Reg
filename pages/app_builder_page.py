@@ -114,150 +114,120 @@ class AppBuilderPage(BasePage):
             pass
 
     def initiate_create_app(self, app_name: str, app_slug: str) -> None:
-        """Click 'Create App' button and enter app name and subdomain/slug."""
+        """Click 'Create App' button and enter app name and subdomain/slug once."""
         self.app_name = app_name
         self.app_slug = app_slug
 
-        # Dismiss modal if still open
+        # Dismiss announcement modal if still open
         try:
-            close_btn = self.page.locator("button:has-text('Close'), button[aria-label='Close']").first
-            if close_btn.is_visible(timeout=1000):
-                close_btn.click()
-                self.page.wait_for_timeout(500)
+            close_btn = self.page.locator("button:has-text('Close'), button[aria-label='Close'], button[aria-label='Close modal']").first
+            close_btn.wait_for(state="visible", timeout=1500)
+            close_btn.click()
+            self.page.wait_for_timeout(400)
         except Exception:
             pass
 
-        create_btn = self.page.locator("button:has-text('Create App')").first
+        create_btn = self.page.get_by_role("button", name="Create App").or_(self.page.locator("button:has-text('Create App')")).first
         create_btn.click()
-        print("[INFO] Clicked 'Create App' button. Waiting for dashboard creation form...")
+        print("[INFO] Clicked 'Create App' button. Waiting for dashboard creation form...", flush=True)
 
-        # Wait for navigation to /dashboard/new-multipage or heading 'Create your dashboard'
         try:
             self.page.wait_for_url("**/new-multipage**", timeout=15000)
         except Exception:
             pass
-        self.page.wait_for_timeout(2000)
 
-        # Populate App Name and Subdomain
-        self._ensure_app_details_filled()
+        # Populate App Name and Subdomain once cleanly
+        self._fill_app_details_once()
+
+    def _fill_app_details_once(self, only_if_empty: bool = False) -> None:
+        """Populate App Name and Subdomain fields once without polling loops."""
+        target_name = getattr(self, "app_name", "Team Tracker App")
+        target_slug = getattr(self, "app_slug", "team-tracker-app")
+
+        main_loc = self.page.locator("main")
+        textboxes = main_loc.get_by_role("textbox")
+        try:
+            textboxes.first.wait_for(state="visible", timeout=10000)
+        except Exception:
+            textboxes = self.page.get_by_role("textbox")
+            textboxes.first.wait_for(state="visible", timeout=10000)
+
+        name_input = textboxes.nth(0)
+        slug_input = textboxes.nth(1)
+
+        current_name = name_input.input_value().strip()
+        if (not only_if_empty and current_name != target_name) or (only_if_empty and not current_name):
+            print(f"[INFO] Entering App Name: '{target_name}'", flush=True)
+            name_input.click()
+            name_input.fill(target_name)
+
+        current_slug = slug_input.input_value().strip()
+        if (not only_if_empty and current_slug != target_slug) or (only_if_empty and not current_slug):
+            print(f"[INFO] Entering Subdomain: '{target_slug}'", flush=True)
+            slug_input.click()
+            slug_input.fill(target_slug)
+            slug_input.press("Tab")
+            self.page.wait_for_timeout(500)
 
     def connect_google_account_if_prompted(self) -> None:
-        """Connect Google Account and advance to Spreadsheet selection.
-        
-        Handles:
-        1. If already on 'Select Your Spreadsheet' step, return immediately.
-        2. Detects existing Google connection ('Connected as: ...' or 'Change Account').
-        3. Ensures App Name and Subdomain inputs are filled and validated.
-        4. Waits for 'Next' button to become enabled and clicks it.
-        5. Confirms arrival at 'Select Your Spreadsheet' step without triggering unnecessary Google OAuth.
-        6. If Google is truly not connected, handles OAuth consent safely.
-        """
-        select_sheet_btn = self.page.locator(
-            "button:has-text('Select Your Spreadsheet'), button:has-text('Create Dashboard')"
-        ).first
+        """Connect Google Account (if prompted), complete OAuth consent, and click Next."""
+        select_sheet_btn = (
+            self.page.get_by_role("button", name=re.compile(r"Select Your Spreadsheet", re.I))
+            .or_(self.page.get_by_role("button", name="Create Dashboard"))
+            .first
+        )
+        connect_btn = self.page.get_by_role("button", name="Connect Your Google Account").first
+        next_btn = self.page.get_by_role("button", name="Next").first
 
-        # Step A: Check if already on Spreadsheet selection step
-        if select_sheet_btn.is_visible(timeout=2000):
+        # Already on spreadsheet selection step
+        try:
+            select_sheet_btn.wait_for(state="visible", timeout=1500)
             print("[INFO] 'Select Your Spreadsheet' is already visible. Proceeding...", flush=True)
             return
+        except Exception:
+            pass
 
-        # Ensure App Name and Subdomain are filled before checking Next button
-        self._ensure_app_details_filled()
+        # Connect Google Account if the button is shown
+        connect_visible = False
+        try:
+            connect_btn.wait_for(state="visible", timeout=4000)
+            connect_visible = True
+        except Exception:
+            pass
 
-        next_btn = self.page.locator("button:has-text('Next'), [role='button']:has-text('Next')").first
-        already_connected = self.page.locator(
-            "text='Connected as:', text='Change Account', p:has-text('Connected as')"
-        ).first
-
-        # Poll for up to 30s to allow async Google connection and subdomain validation to complete
-        start_time = time.time()
-        max_wait = 30.0
-        connected_logged = False
-
-        while (time.time() - start_time) < max_wait:
-            if select_sheet_btn.is_visible(timeout=500):
-                print("[INFO] 'Select Your Spreadsheet' step reached successfully.", flush=True)
-                return
-
-            is_connected = already_connected.is_visible(timeout=500)
-            if is_connected and not connected_logged:
-                print("[INFO] Google account is ALREADY CONNECTED in ChartApps ('Connected as:' / 'Change Account' detected).", flush=True)
-                connected_logged = True
-
-            # Keep details filled and blur triggered for subdomain check
-            self._ensure_app_details_filled()
-
-            # If Next button is enabled, click it to advance to spreadsheet step
-            if next_btn.is_visible(timeout=500) and next_btn.is_enabled():
-                print("[INFO] 'Next' button is enabled! Clicking Next to proceed to Spreadsheet selection...", flush=True)
-                next_btn.scroll_into_view_if_needed()
-                next_btn.click()
-                self.page.wait_for_timeout(2000)
-                try:
-                    expect(select_sheet_btn).to_be_visible(timeout=15000)
-                    print("[INFO] Successfully reached 'Select Your Spreadsheet' step without OAuth popup.", flush=True)
-                    return
-                except Exception as click_err:
-                    print(f"[DEBUG] Waiting for spreadsheet step after Next click: {click_err}", flush=True)
-                    # Check if Next is still visible & enabled (retry click)
-                    if next_btn.is_visible() and next_btn.is_enabled():
-                        next_btn.click()
-                        self.page.wait_for_timeout(2000)
-                        if select_sheet_btn.is_visible(timeout=5000):
-                            return
-
-            self.page.wait_for_timeout(1000)
-
-        # If already connected but Next was still disabled, do an aggressive fill and force click check
-        if already_connected.is_visible(timeout=1000):
-            print("[INFO] Google connection confirmed. Doing final fill and click on Next...", flush=True)
-            self._ensure_app_details_filled()
-            self.page.wait_for_timeout(1500)
-            if next_btn.is_visible(timeout=2000):
-                try:
-                    expect(next_btn).to_be_enabled(timeout=10000)
-                    next_btn.click()
-                    expect(select_sheet_btn).to_be_visible(timeout=20000)
-                    return
-                except Exception as e:
-                    print(f"[WARNING] Final Next click with existing connection encountered: {e}", flush=True)
-
-        # Step C: Only if Google is truly not connected, check for 'Connect Your Google Account'
-        connect_btn = self.page.locator("button:has-text('Connect Your Google Account')").first
-        if connect_btn.is_visible(timeout=3000):
-            print("[INFO] Google account not connected yet. Waiting for 'Connect Your Google Account' button...", flush=True)
-            expect(connect_btn).to_be_enabled(timeout=15000)
+        if connect_visible:
             print("[INFO] Clicking 'Connect Your Google Account'...", flush=True)
-
+            expect(connect_btn).to_be_enabled(timeout=15000)
             initial_pages = len(self.page.context.pages)
             connect_btn.click()
 
-            # Wait up to 20s for either a popup or same-page navigation to accounts.google.com
+            # Detect OAuth on current page or popup window
             oauth_page = None
-            for _ in range(40):
+            for _ in range(30):
                 for p in self.page.context.pages:
                     if "accounts.google.com" in p.url:
                         oauth_page = p
                         break
                 if oauth_page:
-                    print(f"[INFO] Google OAuth active on URL: {oauth_page.url}", flush=True)
                     break
                 if len(self.page.context.pages) > initial_pages:
                     candidate = self.page.context.pages[-1]
                     if "accounts.google.com" in candidate.url:
                         oauth_page = candidate
                         break
-                if select_sheet_btn.is_visible(timeout=200) or already_connected.is_visible(timeout=200):
-                    break
+                try:
+                    if select_sheet_btn.is_visible():
+                        return
+                except Exception:
+                    pass
                 self.page.wait_for_timeout(500)
 
             if not oauth_page:
                 oauth_page = self.page
 
-            # Handle Google OAuth on the target oauth_page
             saw_google = "accounts.google.com" in oauth_page.url
             start_oauth = time.time()
-            while (time.time() - start_oauth) < 90:
+            while (time.time() - start_oauth) < 75:
                 if oauth_page.is_closed():
                     print("[INFO] Google OAuth popup closed.", flush=True)
                     break
@@ -266,16 +236,14 @@ class AppBuilderPage(BasePage):
                 if "accounts.google.com" in current_url:
                     saw_google = True
                 elif "chartapps.app" in current_url:
-                    if saw_google or select_sheet_btn.is_visible(timeout=200) or already_connected.is_visible(timeout=200):
+                    if saw_google or select_sheet_btn.is_visible() or next_btn.is_visible():
                         print("[INFO] Redirected back to ChartApps from Google OAuth.", flush=True)
                         break
-                    # Wait briefly in case navigation to Google is still starting
                     if (time.time() - start_oauth) > 15:
-                        print("[WARNING] Stayed on ChartApps without reaching accounts.google.com.", flush=True)
                         break
 
                 if "accounts.google.com" in current_url:
-                    # 0. Fail fast if Google triggers a 2-Step Verification / "Verify it's you" challenge
+                    # 0. Fail fast on Google 2-Step Verification challenge
                     try:
                         verify_challenge = oauth_page.locator(
                             "h1:has-text('Verify it’s you'), "
@@ -283,10 +251,7 @@ class AppBuilderPage(BasePage):
                             "[role='heading']:has-text('Verify it’s you'), "
                             "[role='heading']:has-text('Verify it\\'s you'), "
                             "h2:has-text('Choose how you want to sign in'), "
-                            "[role='heading']:has-text('Choose how you want to sign in'), "
-                            "text='Choose how you want to sign in', "
-                            "text='Verify it’s you', "
-                            "text='Verify it\\'s you'"
+                            "[role='heading']:has-text('Choose how you want to sign in')"
                         ).first
                         if verify_challenge.is_visible():
                             msg = (
@@ -300,141 +265,125 @@ class AppBuilderPage(BasePage):
                     except Exception:
                         pass
 
-                    # 1. Check for password screen FIRST before any Next button clicks
+                    # 1. Password screen
                     pwd_input = oauth_page.locator(
                         "input[type='password'], input[name='Passwd'], input[autocomplete='current-password']"
                     ).first
                     is_pwd_screen = False
                     try:
-                        if pwd_input.is_visible(timeout=1500):
+                        if pwd_input.is_visible():
                             is_pwd_screen = True
                             print("[INFO] Google Password screen detected: entering password...", flush=True)
-                            pwd_input.click()
-                            pwd_input.fill("")
                             pwd_input.fill(LoginTestData.PASSWORD)
-                            oauth_page.wait_for_timeout(500)
-                            pwd_next = oauth_page.locator("#passwordNext, button:has-text('Next')").first
-                            pwd_next.click()
-                            print("[INFO] Submitted Google password, waiting for consent screen...", flush=True)
-                            oauth_page.wait_for_timeout(3000)
+                            oauth_page.locator("#passwordNext, button:has-text('Next')").first.click()
+                            oauth_page.wait_for_timeout(2500)
                             continue
-                    except Exception as pwd_err:
-                        print(f"[DEBUG] Password screen check error: {pwd_err}", flush=True)
+                    except Exception:
+                        pass
 
-                    # 2. Check for email screen
+                    # 2. Email screen
                     email_input = oauth_page.locator(
                         "input[type='email'], input#identifierId, input[name='identifier']"
                     ).first
                     is_email_screen = False
                     try:
-                        if email_input.is_visible(timeout=1000):
+                        if email_input.is_visible():
                             is_email_screen = True
-                            print("[INFO] Google Sign-in screen detected: entering email...", flush=True)
-                            email_input.click()
-                            email_input.fill("")
+                            print("[INFO] Google Email screen detected: entering email...", flush=True)
                             email_input.fill(LoginTestData.EMAIL)
-                            oauth_page.wait_for_timeout(500)
-                            id_next = oauth_page.locator("#identifierNext, button:has-text('Next')").first
-                            id_next.click()
-                            print("[INFO] Submitted Google email, waiting for password screen...", flush=True)
-                            oauth_page.wait_for_timeout(3000)
+                            oauth_page.locator("#identifierNext, button:has-text('Next')").first.click()
+                            oauth_page.wait_for_timeout(2500)
                             continue
-                    except Exception as email_err:
-                        print(f"[DEBUG] Email screen check error: {email_err}", flush=True)
-
-                    # 3. Consent checkboxes (check before clicking Continue / Allow)
-                    try:
-                        checkboxes = oauth_page.locator("input[type='checkbox']:not(:checked)")
-                        if checkboxes.count() > 0:
-                            for i in range(checkboxes.count()):
-                                cb = checkboxes.nth(i)
-                                if cb.is_visible():
-                                    cb.check(force=True)
-                            oauth_page.wait_for_timeout(500)
                     except Exception:
                         pass
 
-                    # 4. Continue / Allow button on consent screen (checked BEFORE account tile to avoid clicking email text on consent)
+                    # 3. Unchecked consent checkboxes (if present)
                     try:
-                        cont_btn = oauth_page.locator(
-                            "button:has-text('Continue'), "
-                            "button:has-text('Allow'), "
-                            "[role='button']:has-text('Continue'), "
-                            "[role='button']:has-text('Allow')"
-                        ).first
-                        if cont_btn.is_visible(timeout=1500):
+                        checkboxes = oauth_page.locator("input[type='checkbox']:not(:checked)")
+                        for i in range(checkboxes.count()):
+                            cb = checkboxes.nth(i)
+                            if cb.is_visible():
+                                cb.check(force=True)
+                    except Exception:
+                        pass
+
+                    # 4. Consent 'Continue' / 'Allow' buttons FIRST (so account badge on consent page is never clicked)
+                    try:
+                        cont_btn = (
+                            oauth_page.get_by_role("button", name=re.compile(r"^(Continue|Allow)$", re.I))
+                            .or_(oauth_page.locator("button:has-text('Continue'), button:has-text('Allow'), [role='button']:has-text('Continue'), [role='button']:has-text('Allow')"))
+                            .first
+                        )
+                        if cont_btn.is_visible():
                             try:
-                                scroll_btn = oauth_page.locator("button:has-text('Scroll down')").first
-                                if scroll_btn.is_visible(timeout=500):
+                                scroll_btn = oauth_page.get_by_role("button", name="Scroll down").first
+                                if scroll_btn.is_visible():
                                     scroll_btn.click()
-                                    oauth_page.wait_for_timeout(500)
+                                    oauth_page.wait_for_timeout(300)
                             except Exception:
                                 pass
-                            btn_text = cont_btn.inner_text().strip()
-                            print(f"[INFO] Clicking '{btn_text}' on Google OAuth consent screen...", flush=True)
+                            print(f"[INFO] Clicking '{cont_btn.inner_text().strip()}' on Google consent screen...", flush=True)
                             cont_btn.click()
                             oauth_page.wait_for_timeout(2000)
                             continue
                     except Exception:
                         pass
 
-                    # 5. Account chooser tile (for saved account on Choose an account screen)
+                    # 5. Consent 'Next' button (only when not on email/password screen)
+                    if not is_email_screen and not is_pwd_screen:
+                        try:
+                            next_consent_btn = oauth_page.get_by_role("button", name="Next").first
+                            if next_consent_btn.is_visible():
+                                print("[INFO] Clicking 'Next' on Google consent screen...", flush=True)
+                                next_consent_btn.click()
+                                oauth_page.wait_for_timeout(2000)
+                                continue
+                        except Exception:
+                            pass
+
+                    # 6. Account chooser screen (only when Continue/Allow/Next are not present)
                     if not is_pwd_screen and not is_email_screen:
                         try:
-                            account_tile = oauth_page.get_by_role("link", name=re.compile(r"chartapps.*@gmail", re.I)).or_(
-                                oauth_page.locator("div[role='link']").filter(has_text="chartapps.com@gmail.com")
-                            ).or_(
-                                oauth_page.locator("li").filter(has_text="chartapps.com@gmail.com")
-                            ).first
-                            if account_tile.is_visible(timeout=1000):
-                                print("[INFO] Clicking account chooser tile for chartapps...", flush=True)
+                            account_tile = (
+                                oauth_page.get_by_role("link", name=re.compile(r"chartapps.*@gmail", re.I))
+                                .or_(oauth_page.locator("div[role='link'][data-identifier*='chartapps'], li[data-identifier*='chartapps']"))
+                                .first
+                            )
+                            if account_tile.is_visible():
+                                print("[INFO] Clicking Google account link for chartapps...", flush=True)
                                 account_tile.click()
                                 oauth_page.wait_for_timeout(2000)
                                 continue
                         except Exception:
                             pass
 
-                    # 6. Next button on consent (ONLY when NOT on email or password screen!)
-                    try:
-                        if not is_email_screen and not is_pwd_screen:
-                            next_consent_btn = oauth_page.locator(
-                                "button:has-text('Next'), [role='button']:has-text('Next')"
-                            ).first
-                            if next_consent_btn.is_visible(timeout=1000):
-                                print("[INFO] Clicking 'Next' on Google consent screen...", flush=True)
-                                next_consent_btn.click()
-                                oauth_page.wait_for_timeout(2000)
-                                continue
-                    except Exception:
-                        pass
-
                 oauth_page.wait_for_timeout(1000)
 
-        # Step D: Ensure browser has navigated back to ChartApps dashboard (NOT Google)
-        print("[INFO] Waiting for navigation back to ChartApps dashboard...", flush=True)
-        for _ in range(30):
-            if "chartapps.app" in self.page.url and "accounts.google.com" not in self.page.url:
-                break
-            self.page.wait_for_timeout(1000)
+            # Wait for browser to return to ChartApps
+            for _ in range(25):
+                if "chartapps.app" in self.page.url and "accounts.google.com" not in self.page.url:
+                    break
+                self.page.wait_for_timeout(1000)
 
-        self.page.wait_for_timeout(1500)
+        # Back on ChartApps: ensure details weren't cleared by full-page OAuth redirect, then click Next
         if "chartapps.app" in self.page.url and "accounts.google.com" not in self.page.url:
-            self._ensure_app_details_filled()
-            next_btn = self.page.locator("button:has-text('Next'), [role='button']:has-text('Next')").first
-            if next_btn.is_visible(timeout=5000):
-                try:
-                    expect(next_btn).to_be_enabled(timeout=20000)
-                    next_btn.scroll_into_view_if_needed()
-                    next_btn.click()
-                    print("[INFO] Clicked 'Next' button on Create dashboard.", flush=True)
-                    self.page.wait_for_timeout(2000)
-                except Exception as next_err:
-                    print(f"[WARNING] Could not click 'Next' button: {next_err}", flush=True)
+            try:
+                if select_sheet_btn.is_visible():
+                    return
+            except Exception:
+                pass
 
-        # Step E: Wait until 'Select Your Spreadsheet' or 'Create Dashboard' is visible
+            self._fill_app_details_once(only_if_empty=True)
+            next_btn.wait_for(state="visible", timeout=15000)
+            expect(next_btn).to_be_enabled(timeout=20000)
+            next_btn.scroll_into_view_if_needed()
+            next_btn.click()
+            print("[INFO] Clicked 'Next' button on Create dashboard.", flush=True)
+
+        # Confirm arrival at Spreadsheet selection step
         try:
             expect(select_sheet_btn).to_be_visible(timeout=30000)
-            self.page.wait_for_timeout(1500)
+            self.page.wait_for_timeout(1000)
         except Exception as sheet_err:
             if "accounts.google.com" in self.page.url:
                 raise RuntimeError(f"Google 2-Step Verification / OAuth challenge blocked login on accounts.google.com: {self.page.url}")
@@ -443,106 +392,46 @@ class AppBuilderPage(BasePage):
                     raise RuntimeError(f"Google 2-Step Verification / OAuth challenge blocked login on accounts.google.com popup: {p.url}")
             raise sheet_err
 
-    def _ensure_app_details_filled(self) -> None:
-        """Ensure App Name and Subdomain are filled, re-populating them if cleared by async re-render or OAuth redirect."""
-        target_name = getattr(self, "app_name", "Team Tracker App")
-        target_slug = getattr(self, "app_slug", "team-tracker-app")
-
-        try:
-            main_loc = self.page.locator("main")
-            textboxes = main_loc.get_by_role("textbox")
-            if textboxes.count() >= 2:
-                name_input = textboxes.nth(0)
-                slug_input = textboxes.nth(1)
-            else:
-                name_input = (
-                    main_loc.locator("input[placeholder*='Name'], input[name*='name'], [role='textbox']").first
-                    if main_loc.locator("input[placeholder*='Name'], input[name*='name'], [role='textbox']").count() > 0
-                    else self.page.get_by_role("textbox").first
-                )
-                slug_input = (
-                    main_loc.locator("input[placeholder*='Sub'], input[name*='slug'], input[name*='subdomain'], [role='textbox']").nth(
-                        1 if main_loc.locator("input[placeholder*='Sub'], input[name*='slug'], input[name*='subdomain']").count() == 0 else 0
-                    )
-                    if main_loc.count() > 0
-                    else self.page.get_by_role("textbox").nth(1)
-                )
-
-            if name_input and name_input.is_visible(timeout=3000):
-                current_name = name_input.input_value().strip()
-                if not current_name or current_name != target_name:
-                    print(f"[INFO] Populating App Name input: '{target_name}'", flush=True)
-                    name_input.click()
-                    name_input.fill("")
-                    name_input.fill(target_name)
-                    try:
-                        name_input.dispatch_event("input")
-                        name_input.dispatch_event("change")
-                    except Exception:
-                        pass
-                    self.page.wait_for_timeout(300)
-
-            if slug_input and slug_input.is_visible(timeout=3000):
-                current_slug = slug_input.input_value().strip()
-                if not current_slug or current_slug != target_slug:
-                    print(f"[INFO] Populating Subdomain input: '{target_slug}'", flush=True)
-                    slug_input.click()
-                    slug_input.fill("")
-                    slug_input.fill(target_slug)
-                    try:
-                        slug_input.dispatch_event("input")
-                        slug_input.dispatch_event("change")
-                        slug_input.press("Tab")
-                        slug_input.dispatch_event("blur")
-                    except Exception:
-                        pass
-                    self.page.wait_for_timeout(800)
-        except Exception as e:
-            print(f"[DEBUG] Error checking/re-filling app details: {e}", flush=True)
-
     def select_google_spreadsheet(self, spreadsheet_name: str = "Regression Testing Automation") -> None:
         """Open Google Picker and select spreadsheet."""
-        select_sheet_btn = self.page.locator("button:has-text('Select Your Spreadsheet')").first
+        select_sheet_btn = (
+            self.page.get_by_role("button", name=re.compile(r"Select Your Spreadsheet", re.I))
+            .or_(self.page.locator("button:has-text('Select Your Spreadsheet')"))
+            .first
+        )
         expect(select_sheet_btn).to_be_visible(timeout=30000)
         select_sheet_btn.click()
-        self.page.wait_for_timeout(3000)
+        self.page.wait_for_timeout(2000)
 
-        # Find the Google Picker iframe dynamically (waiting up to 15s)
+        # Find the Google Picker iframe dynamically (iframe name is generated per session)
         picker_frame = None
         for _ in range(15):
             for frame in self.page.frames:
-                if "picker" in frame.url or "google.com" in frame.url:
+                if "picker" in frame.url or "docs.google.com" in frame.url:
                     picker_frame = frame
                     break
             if picker_frame:
                 break
             self.page.wait_for_timeout(1000)
 
-        select_selector = "[role='button']:has-text('Select'), .picker-select-control-enabled, div:text-is('Select'), button:has-text('Select')"
+        target_root = picker_frame if picker_frame else self.page.frame_locator("iframe[src*='picker'], iframe").first
 
-        if picker_frame:
-            target_opt = picker_frame.locator(f"[role='option']:has-text('{spreadsheet_name}')").first
-            if not target_opt.is_visible(timeout=5000):
-                target_opt = picker_frame.locator(f"text='{spreadsheet_name}'").first
-            target_opt.click()
-            self.page.wait_for_timeout(1000)
-            select_btn = picker_frame.locator(select_selector).first
-            if not select_btn.is_visible(timeout=2000):
-                select_btn = picker_frame.get_by_role("button", name="Select")
-            select_btn.click()
-        else:
-            picker_locator = self.page.frame_locator("iframe").first
-            target_opt = picker_locator.locator(f"[role='option']:has-text('{spreadsheet_name}')").first
-            if not target_opt.is_visible(timeout=5000):
-                target_opt = picker_locator.locator(f"text='{spreadsheet_name}'").first
-            target_opt.click()
-            self.page.wait_for_timeout(1000)
-            select_btn = picker_locator.locator(select_selector).first
-            if not select_btn.is_visible(timeout=2000):
-                select_btn = picker_locator.get_by_role("button", name="Select")
-            select_btn.click()
+        target_opt = (
+            target_root.get_by_role("option", name=spreadsheet_name)
+            .or_(target_root.locator(f"[role='option']:has-text('{spreadsheet_name}')"))
+            .first
+        )
+        target_opt.wait_for(state="visible", timeout=15000)
+        target_opt.click()
+        self.page.wait_for_timeout(800)
 
-        self.page.wait_for_timeout(2500)
+        select_btn = (
+            target_root.get_by_role("button", name="Select")
+            .or_(target_root.locator("[role='button']:has-text('Select'), .picker-select-control-enabled, button:has-text('Select')"))
+            .first
+        )
+        select_btn.click()
+        self.page.wait_for_timeout(2000)
 
     def map_columns_and_create_dashboard(
         self,
@@ -552,12 +441,16 @@ class AppBuilderPage(BasePage):
     ) -> str:
         """Select sheet and column mapping, then click 'Create Dashboard'."""
         combos = self.page.get_by_role("combobox")
+        expect(combos.first).to_be_visible(timeout=15000)
         combos.first.select_option(sheet)
         combos.nth(1).select_option(name_col)
         combos.nth(2).select_option(email_col)
 
         self.page.get_by_role("button", name="Create Dashboard").click()
-        self.page.wait_for_timeout(5000)
+        try:
+            self.page.locator("li:has-text('Pages'), [name='Pages']").first.wait_for(state="visible", timeout=20000)
+        except Exception:
+            self.page.wait_for_timeout(5000)
         return self.page.url
 
     def add_new_page(

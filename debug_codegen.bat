@@ -13,7 +13,7 @@ setlocal
 
 :: Enable Playwright Debugger / Inspector
 set PWDEBUG=1
-set PW_CODEGEN_NO_INSPECTOR=0
+set PW_CODEGEN_NO_INSPECTOR=
 set PLAYWRIGHT_INSPECT=1
 set PW_TEST_DEBUG=1
 

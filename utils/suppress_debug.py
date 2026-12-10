@@ -16,6 +16,7 @@ import sys
 def suppress_playwright_inspector() -> None:
     """Enforce suppression of Playwright Inspector unless explicit debug mode is requested."""
     if os.environ.get("PLAYWRIGHT_INSPECT") == "1" or os.environ.get("PW_TEST_DEBUG") == "1":
+        os.environ.pop("PW_CODEGEN_NO_INSPECTOR", None)
         return
     os.environ["PWDEBUG"] = "0"
     os.environ["PW_CODEGEN_NO_INSPECTOR"] = "1"
