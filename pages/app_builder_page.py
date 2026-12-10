@@ -36,14 +36,17 @@ class AppBuilderPage(BasePage):
         dashboard_indicator = (
             self.page.get_by_text("My Apps")
             .or_(self.page.locator("button:has-text('Create App')"))
-            .or_(self.page.locator("button:has-text('Close')"))
         )
 
         for _ in range(20):
             try:
-                if dashboard_indicator.first.is_visible():
-                    print("[INFO] Authenticated dashboard detected in AppBuilder.", flush=True)
+                if "/auth" in self.page.url and email_loc.is_visible():
                     break
+                if dashboard_indicator.first.is_visible() and "/auth" not in self.page.url:
+                    self.page.wait_for_timeout(1200)
+                    if "/auth" not in self.page.url and not email_loc.is_visible():
+                        print("[INFO] Authenticated dashboard detected in AppBuilder.", flush=True)
+                        break
                 if email_loc.is_visible():
                     break
             except Exception:
@@ -104,9 +107,9 @@ class AppBuilderPage(BasePage):
         # Close announcement modal if present
         try:
             close_btn = self.page.locator("button:has-text('Close'), button[aria-label='Close'], .modal-close").first
-            if close_btn.is_visible(timeout=3000):
-                close_btn.click()
-                self.page.wait_for_timeout(500)
+            close_btn.wait_for(state="visible", timeout=3000)
+            close_btn.click()
+            self.page.wait_for_timeout(500)
         except Exception:
             pass
 
@@ -222,36 +225,57 @@ class AppBuilderPage(BasePage):
         # Step C: Only if Google is truly not connected, check for 'Connect Your Google Account'
         connect_btn = self.page.locator("button:has-text('Connect Your Google Account')").first
         if connect_btn.is_visible(timeout=3000):
-            print("[INFO] Google account not connected yet. Clicking 'Connect Your Google Account'...", flush=True)
+            print("[INFO] Google account not connected yet. Waiting for 'Connect Your Google Account' button...", flush=True)
+            expect(connect_btn).to_be_enabled(timeout=15000)
+            print("[INFO] Clicking 'Connect Your Google Account'...", flush=True)
+
+            initial_pages = len(self.page.context.pages)
+            connect_btn.click()
+
+            # Wait up to 20s for either a popup or same-page navigation to accounts.google.com
             oauth_page = None
-            try:
-                with self.page.expect_popup(timeout=4000) as popup_info:
-                    connect_btn.click()
-                oauth_page = popup_info.value
-                print(f"[INFO] Google OAuth opened in popup window: {oauth_page.url}", flush=True)
-            except Exception:
-                self.page.wait_for_timeout(2000)
+            for _ in range(40):
                 for p in self.page.context.pages:
-                    if "accounts.google.com" in p.url or "google.com" in p.url:
+                    if "accounts.google.com" in p.url:
                         oauth_page = p
                         break
-                if not oauth_page:
-                    oauth_page = self.page
+                if oauth_page:
+                    print(f"[INFO] Google OAuth active on URL: {oauth_page.url}", flush=True)
+                    break
+                if len(self.page.context.pages) > initial_pages:
+                    candidate = self.page.context.pages[-1]
+                    if "accounts.google.com" in candidate.url:
+                        oauth_page = candidate
+                        break
+                if select_sheet_btn.is_visible(timeout=200) or already_connected.is_visible(timeout=200):
+                    break
+                self.page.wait_for_timeout(500)
+
+            if not oauth_page:
+                oauth_page = self.page
 
             # Handle Google OAuth on the target oauth_page
+            saw_google = "accounts.google.com" in oauth_page.url
             start_oauth = time.time()
-            while (time.time() - start_oauth) < 60:
+            while (time.time() - start_oauth) < 90:
                 if oauth_page.is_closed():
                     print("[INFO] Google OAuth popup closed.", flush=True)
                     break
 
                 current_url = oauth_page.url
-                if "chartapps.app" in current_url and "accounts.google.com" not in current_url:
-                    print("[INFO] Redirected back to ChartApps from Google OAuth.", flush=True)
-                    break
+                if "accounts.google.com" in current_url:
+                    saw_google = True
+                elif "chartapps.app" in current_url:
+                    if saw_google or select_sheet_btn.is_visible(timeout=200) or already_connected.is_visible(timeout=200):
+                        print("[INFO] Redirected back to ChartApps from Google OAuth.", flush=True)
+                        break
+                    # Wait briefly in case navigation to Google is still starting
+                    if (time.time() - start_oauth) > 15:
+                        print("[WARNING] Stayed on ChartApps without reaching accounts.google.com.", flush=True)
+                        break
 
                 if "accounts.google.com" in current_url:
-                    # 1. Check for Google 2-Step Verification / "Verify it's you" security checkpoint
+                    # 0. Fail fast if Google triggers a 2-Step Verification / "Verify it's you" challenge
                     try:
                         verify_challenge = oauth_page.locator(
                             "h1:has-text('Verify it’s you'), "
@@ -264,21 +288,19 @@ class AppBuilderPage(BasePage):
                             "text='Verify it’s you', "
                             "text='Verify it\\'s you'"
                         ).first
-                        if verify_challenge.is_visible(timeout=1000):
+                        if verify_challenge.is_visible():
                             msg = (
-                                "\n" + "=" * 70 + "\n"
-                                "[ERROR] Google 2-Step Verification ('Verify it’s you') triggered!\n"
-                                "Google blocked automated login from cloud runner IP.\n"
-                                + "=" * 70 + "\n"
+                                "Google 2-Step Verification ('Verify it's you') triggered on accounts.google.com! "
+                                "Google blocked automated login from cloud runner IP."
                             )
-                            print(msg, flush=True)
+                            print(f"[ERROR] {msg}", flush=True)
                             raise RuntimeError(msg)
                     except RuntimeError:
                         raise
                     except Exception:
                         pass
 
-                    # 2. Check for password screen FIRST before any Next button clicks
+                    # 1. Check for password screen FIRST before any Next button clicks
                     pwd_input = oauth_page.locator(
                         "input[type='password'], input[name='Passwd'], input[autocomplete='current-password']"
                     ).first
@@ -299,7 +321,7 @@ class AppBuilderPage(BasePage):
                     except Exception as pwd_err:
                         print(f"[DEBUG] Password screen check error: {pwd_err}", flush=True)
 
-                    # 3. Check for email screen
+                    # 2. Check for email screen
                     email_input = oauth_page.locator(
                         "input[type='email'], input#identifierId, input[name='identifier']"
                     ).first
@@ -320,7 +342,19 @@ class AppBuilderPage(BasePage):
                     except Exception as email_err:
                         print(f"[DEBUG] Email screen check error: {email_err}", flush=True)
 
-                    # 4. Continue / Allow button on consent screen
+                    # 3. Consent checkboxes (check before clicking Continue / Allow)
+                    try:
+                        checkboxes = oauth_page.locator("input[type='checkbox']:not(:checked)")
+                        if checkboxes.count() > 0:
+                            for i in range(checkboxes.count()):
+                                cb = checkboxes.nth(i)
+                                if cb.is_visible():
+                                    cb.check(force=True)
+                            oauth_page.wait_for_timeout(500)
+                    except Exception:
+                        pass
+
+                    # 4. Continue / Allow button on consent screen (checked BEFORE account tile to avoid clicking email text on consent)
                     try:
                         cont_btn = oauth_page.locator(
                             "button:has-text('Continue'), "
@@ -344,16 +378,13 @@ class AppBuilderPage(BasePage):
                     except Exception:
                         pass
 
-                    # 5. Account chooser tile (for saved account)
-                    if "/challenge" not in oauth_page.url and not is_pwd_screen and not is_email_screen:
+                    # 5. Account chooser tile (for saved account on Choose an account screen)
+                    if not is_pwd_screen and not is_email_screen:
                         try:
-                            account_tile = oauth_page.locator(
-                                "div[role='link']:has-text('chartapps.com@gmail.com'), "
-                                "div[role='link']:has-text('chartapps'), "
-                                "li:has-text('chartapps.com@gmail.com'), "
-                                "div:has-text('chartapps.com@gmail.com'), "
-                                "li[data-identifier*='chartapps'], "
-                                "div[data-identifier*='chartapps']"
+                            account_tile = oauth_page.get_by_role("link", name=re.compile(r"chartapps.*@gmail", re.I)).or_(
+                                oauth_page.locator("div[role='link']").filter(has_text="chartapps.com@gmail.com")
+                            ).or_(
+                                oauth_page.locator("li").filter(has_text="chartapps.com@gmail.com")
                             ).first
                             if account_tile.is_visible(timeout=1000):
                                 print("[INFO] Clicking account chooser tile for chartapps...", flush=True)
@@ -363,19 +394,7 @@ class AppBuilderPage(BasePage):
                         except Exception:
                             pass
 
-                    # 6. Consent checkboxes
-                    try:
-                        checkboxes = oauth_page.locator("input[type='checkbox']:not(:checked)")
-                        if checkboxes.count() > 0:
-                            for i in range(checkboxes.count()):
-                                cb = checkboxes.nth(i)
-                                if cb.is_visible():
-                                    cb.check(force=True)
-                            oauth_page.wait_for_timeout(500)
-                    except Exception:
-                        pass
-
-                    # 7. Next button on consent (ONLY when NOT on email or password screen!)
+                    # 6. Next button on consent (ONLY when NOT on email or password screen!)
                     try:
                         if not is_email_screen and not is_pwd_screen:
                             next_consent_btn = oauth_page.locator(
@@ -417,7 +436,6 @@ class AppBuilderPage(BasePage):
             expect(select_sheet_btn).to_be_visible(timeout=30000)
             self.page.wait_for_timeout(1500)
         except Exception as sheet_err:
-            # Check if flow was blocked on Google OAuth / 2FA checkpoint
             if "accounts.google.com" in self.page.url:
                 raise RuntimeError(f"Google 2-Step Verification / OAuth challenge blocked login on accounts.google.com: {self.page.url}")
             for p in self.page.context.pages:

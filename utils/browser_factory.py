@@ -81,19 +81,20 @@ def launch_persistent_browser(
                     if valid_cookies:
                         context.add_cookies(valid_cookies)
 
-                # Inject localStorage entries
+                # Inject localStorage entries once per session (do not overwrite refreshed tokens on reload)
                 for origin_data in state_data.get("origins", []):
                     origin = origin_data.get("origin")
                     items = origin_data.get("localStorage", [])
                     if origin and items:
                         set_items = "; ".join([
-                            f"window.localStorage.setItem({json.dumps(it['name'])}, {json.dumps(it['value'])});"
+                            f"if (window.localStorage.getItem({json.dumps(it['name'])}) === null) {{ window.localStorage.setItem({json.dumps(it['name'])}, {json.dumps(it['value'])}); }}"
                             for it in items
                         ])
                         context.add_init_script(f"""
                             try {{
-                                if (window.location.origin === {json.dumps(origin)}) {{
+                                if (window.location.origin === {json.dumps(origin)} && !window.sessionStorage.getItem('__pw_ls_seeded')) {{
                                     {set_items}
+                                    window.sessionStorage.setItem('__pw_ls_seeded', '1');
                                 }}
                             }} catch (e) {{}}
                         """)

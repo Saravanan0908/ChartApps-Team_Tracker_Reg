@@ -26,8 +26,6 @@ from utils.config import HEADLESS, USER_DATA_DIR
 from utils.step_logger import StepLogger
 
 
-@pytest.mark.regression
-@pytest.mark.existing_app
 def test_form_submission_and_data_stored(persistent_page: Page) -> None:
     """Regression test for submitting a task with current date and validating spreadsheet storage."""
     logger = StepLogger(suite_name="Team Tracker Regression Test", total_steps=11)

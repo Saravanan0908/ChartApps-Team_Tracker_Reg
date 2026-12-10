@@ -38,6 +38,8 @@ def trim_video_to_last_n_seconds(source_video: Path, max_seconds: int = 20) -> O
     """Trim a video file to the last N seconds (default 20s) and export as MP4."""
     if not source_video.exists() or source_video.stat().st_size == 0:
         return None
+    if "last20s" in source_video.name:
+        return source_video
 
     v_dir = get_videos_dir()
     output_path = v_dir / f"failure_last20s_{int(time.time())}.mp4"

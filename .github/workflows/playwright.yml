@@ -22,14 +22,14 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: 'Select Scenario to Run (existing_app = Team Tracker, new_app = New App, all = Both)'
+        description: 'Select Scenario to Run (all = Both, existing_app = Team Tracker, new_app = New App)'
         required: true
-        default: 'existing_app'
+        default: 'all'
         type: choice
         options:
+          - all
           - existing_app
           - new_app
-          - all
 
 permissions:
   contents: read
@@ -94,6 +94,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path "reports" | Out-Null
           New-Item -ItemType Directory -Force -Path "reports/screenshots" | Out-Null
+          New-Item -ItemType Directory -Force -Path "reports/videos" | Out-Null
 
       # 7. Restore authentication session
       - name: Restore Authentication Session
@@ -158,15 +159,18 @@ jobs:
         env:
           CHARTAPPS_EMAIL: ${{ secrets.CHARTAPPS_EMAIL }}
           CHARTAPPS_PASSWORD: ${{ secrets.CHARTAPPS_PASSWORD }}
-          TARGET_SCENARIO: ${{ github.event.inputs.scenario || 'existing_app' }}
+          TARGET_SCENARIO: ${{ github.event.inputs.scenario || 'all' }}
           CI: "true"
+          HEADED: "false"
+          PWDEBUG: "0"
+          PLAYWRIGHT_INSPECT: "0"
           PYTHONUNBUFFERED: "1"
           PYTHONIOENCODING: "utf-8"
         run: |
           $marker = "regression"
-          if ($env:TARGET_SCENARIO -eq "existing_app") { $marker = "regression" }
+          if ($env:TARGET_SCENARIO -eq "existing_app") { $marker = "existing_app" }
           if ($env:TARGET_SCENARIO -eq "new_app") { $marker = "new_app" }
-          if ($env:TARGET_SCENARIO -eq "all") { $marker = "regression or new_app" }
+          if ($env:TARGET_SCENARIO -eq "all") { $marker = "regression" }
           Write-Host "Executing Regression Suite with marker: $marker (Target: $env:TARGET_SCENARIO)"
           python -m pytest -m $marker -s -v `
             --html=reports/azure_test_report.html `

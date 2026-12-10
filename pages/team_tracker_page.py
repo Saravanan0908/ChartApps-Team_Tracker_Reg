@@ -46,7 +46,10 @@ class TeamTrackerPage(BasePage):
     @property
     def team_tracker_link(self) -> Locator:
         """Locator for the 'Team Tracker' navigation link in the side/top menu."""
-        return self.page.get_by_role("link", name=TeamTrackerLocators.TEAM_TRACKER_LINK)
+        return (
+            self.page.get_by_role("link", name=TeamTrackerLocators.TEAM_TRACKER_LINK)
+            .or_(self.page.locator("a:has-text('Team Tracker'), [role='link']:has-text('Team Tracker')"))
+        )
 
     @property
     def date_input(self) -> Locator:
@@ -117,17 +120,22 @@ class TeamTrackerPage(BasePage):
         # Step 2: Define elements indicating dashboard vs unauthenticated login
         email_loc = self.page.locator('input[type="email"], input[placeholder*="Email"]').first
         dashboard_indicator = (
-            self.page.get_by_text("My Apps")
-            .or_(self.page.get_by_role("link", name=TeamTrackerLocators.TEAM_TRACKER_LINK))
-            .or_(self.close_modal_button)
+            self.team_tracker_link
+            .or_(self.page.locator("button:has-text('Create App')"))
+            .or_(self.page.get_by_text("My Apps"))
         )
 
         # Step 3: Wait up to 20 seconds for either dashboard or login card to render
         for _ in range(20):
             try:
-                if dashboard_indicator.first.is_visible():
-                    print("[INFO] Authenticated dashboard detected.", flush=True)
-                    return
+                if "/auth" in self.page.url and email_loc.is_visible():
+                    break
+                if dashboard_indicator.first.is_visible() and "/auth" not in self.page.url:
+                    # Allow brief SPA hydration to confirm no client-side redirect to /auth occurs
+                    self.page.wait_for_timeout(1200)
+                    if "/auth" not in self.page.url and not email_loc.is_visible():
+                        print("[INFO] Authenticated dashboard detected.", flush=True)
+                        return
                 if email_loc.is_visible():
                     break
             except Exception:
@@ -150,10 +158,10 @@ class TeamTrackerPage(BasePage):
                 sign_in_btn.click()
                 print("[INFO] Clicked Sign In button, waiting for dashboard...", flush=True)
 
-                # Wait for dashboard elements post-login
+                # Wait for redirect away from /auth and dashboard elements to appear
                 self.page.wait_for_timeout(3000)
                 try:
-                    dashboard_indicator.first.wait_for(state="visible", timeout=20000)
+                    dashboard_indicator.first.wait_for(state="visible", timeout=25000)
                     print("[INFO] Successfully reached authenticated dashboard.", flush=True)
                 except Exception:
                     pass
@@ -202,9 +210,9 @@ class TeamTrackerPage(BasePage):
         """
         try:
             btn = self.close_modal_button.first
-            if btn.is_visible(timeout=5000):
-                btn.click()
-                self.page.wait_for_timeout(500)
+            btn.wait_for(state="visible", timeout=3000)
+            btn.click()
+            self.page.wait_for_timeout(500)
         except Exception:
             pass
 
@@ -214,14 +222,48 @@ class TeamTrackerPage(BasePage):
         Clicks 'My Apps' tab first to ensure the Team Tracker navigation link
         is revealed across all responsive desktop viewport sizes.
         """
+        # If redirected back to login page asynchronously, re-authenticate first
+        if "/auth" in self.page.url:
+            self.open_dashboard()
+            self.close_modal_if_present()
+
+        my_apps = (
+            self.page.get_by_role("link", name="My Apps")
+            .or_(self.page.get_by_text("My Apps"))
+            .first
+        )
         try:
-            my_apps = self.page.get_by_text("My Apps")
-            if my_apps.is_visible(timeout=5000):
-                my_apps.click()
-                self.page.wait_for_timeout(1000)
+            my_apps.wait_for(state="visible", timeout=8000)
+            my_apps.click()
+            self.page.wait_for_timeout(1200)
         except Exception:
             pass
-        self.team_tracker_link.first.wait_for(state="visible", timeout=15000)
+
+        try:
+            self.team_tracker_link.first.wait_for(state="visible", timeout=15000)
+        except Exception:
+            # Retry after dismissing any late modal and re-clicking My Apps
+            self.close_modal_if_present()
+            try:
+                if my_apps.is_visible():
+                    my_apps.click()
+                    self.page.wait_for_timeout(1500)
+            except Exception:
+                pass
+            if not self.team_tracker_link.first.is_visible():
+                self.page.reload(wait_until="domcontentloaded")
+                self.page.wait_for_timeout(2000)
+                if "/auth" in self.page.url:
+                    self.open_dashboard()
+                self.close_modal_if_present()
+                try:
+                    my_apps.wait_for(state="visible", timeout=8000)
+                    my_apps.click()
+                    self.page.wait_for_timeout(1200)
+                except Exception:
+                    pass
+            self.team_tracker_link.first.wait_for(state="visible", timeout=15000)
+
         self.team_tracker_link.first.click()
 
     def open_tracker_view(self, tracker_id: str = TeamTrackerLocators.DEFAULT_TRACKER_CARD_ID) -> None:
@@ -230,6 +272,14 @@ class TeamTrackerPage(BasePage):
         Args:
             tracker_id (str): The unique ID of the tracker card element.
         """
+        try:
+            if self.date_input.is_visible(timeout=3000):
+                print("[INFO] Already on Team Tracker view; date input is visible.")
+                self.page.wait_for_timeout(1000)
+                return
+        except Exception:
+            pass
+
         card_locator = self.page.locator(f'[id="{tracker_id}"]')
         try:
             if card_locator.is_visible(timeout=5000):
@@ -238,8 +288,8 @@ class TeamTrackerPage(BasePage):
                 self.page.get_by_role("button", name=TeamTrackerLocators.VIEW_BUTTON).first.click()
         except Exception:
             view_btn = self.page.get_by_role("button", name=TeamTrackerLocators.VIEW_BUTTON).first
-            view_btn.wait_for(state="visible", timeout=15000)
-            view_btn.click()
+            if view_btn.is_visible(timeout=5000):
+                view_btn.click()
 
         # Crucial: Allow SPA component mounting and flatpickr widget initialization to stabilize
         self.page.wait_for_timeout(2500)

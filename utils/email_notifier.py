@@ -25,7 +25,9 @@ from email.mime.text import MIMEText
 from email.mime.image import MIMEImage
 from email.mime.base import MIMEBase
 from email import encoders
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 try:
     from utils.video_helper import find_videos, trim_video_to_last_n_seconds, clean_passed_videos
@@ -128,6 +130,14 @@ def parse_test_results() -> dict:
             "steps": step_records,
         }]
 
+    # Fallback to CI job status if pytest crashed before generating reports
+    if failures_count == 0 and errors_count == 0 and os.environ.get("JOB_STATUS", "").lower() == "failure":
+        errors_count = 1
+        failure_details.append({
+            "message": "Workflow step failed before JUnit XML was generated",
+            "trace": "Check GitHub Actions step logs for the exact failure trace.",
+        })
+
     is_passed = (failures_count == 0 and errors_count == 0)
     return {
         "is_passed": is_passed,
@@ -161,7 +171,7 @@ def build_email_html(results: dict, git_info: dict, screenshot_cid: str = "", vi
     badge_text_color = "#15803d" if is_passed else "#b91c1c"
     badge_icon = "✔" if is_passed else "✖"
 
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     run_url = git_info.get("run_url", "https://github.com/Saravanan0908/ChartApps-Team_Tracker_Reg/actions")
     artifacts_url = f"{run_url}#artifacts" if "/runs/" in run_url else run_url
 
@@ -533,6 +543,22 @@ def send_notification() -> None:
                     print(f"[INFO] Attached last 20s failure video: {video_to_attach.name}")
             except Exception as e:
                 print(f"[WARNING] Could not attach failure video {video_to_attach}: {e}")
+
+    try:
+        if smtp_port == 465:
+            with smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=30) as server:
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_server, smtp_port, timeout=30) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        print(f"[SUCCESS] Email notification sent to: {', '.join(recipients)}")
+    except Exception as e:
+        print(f"[ERROR] Failed to send email notification via {smtp_server}:{smtp_port}: {e}")
 
 
 if __name__ == "__main__":
